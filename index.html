@@ -10,7 +10,7 @@
 
 <meta name="viewport" content="width=device-width,initial-scale=1">
 
-<title>Ludo — Fair Dice</title>
+<title>Ludo — Human vs CPU</title>
 
 <style>
 
@@ -18,23 +18,33 @@
 
 body{margin:0;padding:18px;background:#101827;color:#edf3ff;font:15px system-ui,sans-serif}
 
-main{max-width:850px;margin:auto}
+main{max-width:900px;margin:auto}
 
 h1{margin:0 0 5px}
 
-.layout{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:16px}
+.sub{color:#aab8ce}
+
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:15px}
 
 #board{width:100%;height:auto;background:white;border-radius:12px}
 
 .panel{background:#1b2a41;border-radius:12px;padding:15px}
 
-button,select{padding:11px;border-radius:8px;border:0;margin:4px;cursor:pointer}
+button{padding:12px 18px;border-radius:9px;border:0;cursor:pointer;font-weight:bold}
 
-#roll{background:#fff;font-weight:bold}
+#roll{background:white;color:#172338}
 
-#die{font-size:36px;font-weight:bold}
+#roll:disabled{opacity:.4;cursor:not-allowed}
 
-@media(max-width:600px){.layout{grid-template-columns:1fr}}
+#die{font-size:42px;font-weight:bold;margin:10px 0}
+
+.player{padding:9px;margin:5px 0;border:1px solid #42516a;border-radius:8px}
+
+.active{border-color:white}
+
+.log{font-size:12px;color:#aab8ce;max-height:150px;overflow:auto}
+
+@media(max-width:650px){.layout{grid-template-columns:1fr}}
 
 </style>
 
@@ -46,7 +56,7 @@ button,select{padding:11px;border-radius:8px;border:0;margin:4px;cursor:pointer}
 
 <h1>Ludo</h1>
 
-<p>2–4 players · Fair cryptographic dice</p>
+<p class="sub">1 human vs 3 CPU opponents</p>
 
 <div class="layout">
 
@@ -54,39 +64,29 @@ button,select{padding:11px;border-radius:8px;border:0;margin:4px;cursor:pointer}
 
 <div class="panel">
 
-<label>Players
-
-<select id="count">
-
-<option value="2">2</option>
-
-<option value="3">3</option>
-
-<option value="4" selected>4</option>
-
-</select>
-
-</label>
-
-<p id="turn"></p>
+<div id="turn"></div>
 
 <div id="die">–</div>
 
 <button id="roll">Roll dice</button>
 
-<button id="reset">New game</button>
+<p id="message">Your turn. Roll a 6 to enter.</p>
 
-<p id="message">Red starts. Roll a 6 to enter.</p>
+<h3>Players</h3>
 
-<div id="scores"></div>
+<div id="players"></div>
+
+<h3>Move history</h3>
+
+<div class="log" id="log"></div>
 
 <p style="font-size:12px;color:#aab8ce">
 
-Dice uses crypto.getRandomValues with rejection sampling.
-
-Each face has exactly 1/6 probability.
+Fair dice: cryptographic random number generation with rejection sampling. No player-specific adjustments.
 
 </p>
+
+<button id="reset">New game</button>
 
 </div>
 
@@ -102,35 +102,83 @@ const NS="http://www.w3.org/2000/svg";
 
 const C=[
 
-{name:"Red",color:"#ed5b62",start:0},
+ {name:"You (Red)",color:"#ed5b62",start:0},
 
-{name:"Green",color:"#35b879",start:13},
+ {name:"CPU Green",color:"#35b879",start:13},
 
-{name:"Yellow",color:"#e9b936",start:26},
+ {name:"CPU Yellow",color:"#e9b936",start:26},
 
-{name:"Blue",color:"#4b91ee",start:39}
-
-];
-
-const track=[
-
-[6,1],[6,2],[6,3],[6,4],[6,5],[5,6],[4,6],[3,6],[2,6],[1,6],[0,6],[0,7],[0,8],[1,8],[2,8],[3,8],[4,8],[5,8],[6,9],[6,10],[6,11],[6,12],[6,13],[6,14],[7,14],[8,14],[8,13],[8,12],[8,11],[8,10],[8,9],[9,8],[10,8],[11,8],[12,8],[13,8],[14,8],[14,7],[14,6],[13,6],[12,6],[11,6],[10,6],[9,6],[8,5],[8,4],[8,3],[8,2],[8,1],[8,0],[7,0],[6,0]
+ {name:"CPU Blue",color:"#4b91ee",start:39}
 
 ];
 
-const safe=new Set([0,8,13,21,26,34,39,47]);
+const TRACK=[
 
-let players=[],turn=0,dice=null,sixes=0,over=false;
+[6,1],[6,2],[6,3],[6,4],[6,5],
+
+[5,6],[4,6],[3,6],[2,6],[1,6],[0,6],
+
+[0,7],[0,8],[1,8],[2,8],[3,8],[4,8],[5,8],
+
+[6,9],[6,10],[6,11],[6,12],[6,13],[6,14],
+
+[7,14],[8,14],[8,13],[8,12],[8,11],[8,10],
+
+[8,9],[9,8],[10,8],[11,8],[12,8],[13,8],[14,8],
+
+[14,7],[14,6],[13,6],[12,6],[11,6],[10,6],[9,6],
+
+[8,5],[8,4],[8,3],[8,2],[8,1],[8,0],
+
+[7,0],[6,0]
+
+];
+
+const SAFE=new Set([0,8,13,21,26,34,39,47]);
+
+let players=[];
+
+let turn=0;
+
+let dice=null;
+
+let sixes=0;
+
+let over=false;
+
+let busy=false;
+
+let history=[];
+
+let gameNumber=0;
 
 const $=id=>document.getElementById(id);
 
-function randomDice(){
+function randomInt(n){
 
- const a=new Uint32Array(1),limit=Math.floor(4294967296/6)*6;
+ const a=new Uint32Array(1);
+
+ const limit=Math.floor(4294967296/n)*n;
 
  do{crypto.getRandomValues(a)}while(a[0]>=limit);
 
- return a[0]%6+1;
+ return a[0]%n;
+
+}
+
+function randomDice(){
+
+ return randomInt(6)+1;
+
+}
+
+function log(message){
+
+ history.unshift(message);
+
+ history=history.slice(0,15);
+
+ $("log").innerHTML=history.map(x=>"<div>"+x+"</div>").join("");
 
 }
 
@@ -140,61 +188,75 @@ function svg(tag,attrs){
 
  Object.entries(attrs).forEach(([k,v])=>n.setAttribute(k,v));
 
- $("board").appendChild(n);return n;
+ $("board").appendChild(n);
+
+ return n;
 
 }
 
-function draw(){
+function drawBoard(){
 
- const b=$("board");b.innerHTML="";
+ const b=$("board");
+
+ b.innerHTML="";
 
  svg("rect",{x:0,y:0,width:600,height:600,fill:"#f8fafc"});
 
  [[0,0],[360,0],[360,360],[0,360]].forEach(([x,y],i)=>{
 
- svg("rect",{x,y,width:240,height:240,fill:C[i].color,rx:10});
+  svg("rect",{x,y,width:240,height:240,fill:C[i].color,rx:10});
 
- svg("rect",{x:x+40,y:y+40,width:160,height:160,fill:"white",rx:10});
+  svg("rect",{x:x+40,y:y+40,width:160,height:160,fill:"white",rx:10});
 
  });
 
- track.forEach(([x,y],i)=>svg("rect",{
+ TRACK.forEach(([x,y],i)=>{
 
- x:x*40,y:y*40,width:40,height:40,
+  svg("rect",{
 
- fill:safe.has(i)?"#dce4ef":"white",
+   x:x*40,y:y*40,width:40,height:40,
 
- stroke:"#cbd5e1"
+   fill:SAFE.has(i)?"#dce4ef":"white",
 
- }));
+   stroke:"#cbd5e1","stroke-width":1
+
+  });
+
+ });
 
  const lanes=[
 
- [[1,7],[2,7],[3,7],[4,7],[5,7],[6,7]],
+  [[1,7],[2,7],[3,7],[4,7],[5,7],[6,7]],
 
- [[7,1],[7,2],[7,3],[7,4],[7,5],[7,6]],
+  [[7,1],[7,2],[7,3],[7,4],[7,5],[7,6]],
 
- [[13,7],[12,7],[11,7],[10,7],[9,7],[8,7]],
+  [[13,7],[12,7],[11,7],[10,7],[9,7],[8,7]],
 
- [[7,13],[7,12],[7,11],[7,10],[7,9],[7,8]]
+  [[7,13],[7,12],[7,11],[7,10],[7,9],[7,8]]
 
  ];
 
  lanes.forEach((lane,p)=>lane.forEach(([x,y])=>
 
- svg("rect",{x:x*40,y:y*40,width:40,height:40,
+  svg("rect",{
 
- fill:C[p].color,opacity:.35,stroke:"#cbd5e1"})));
+   x:x*40,y:y*40,width:40,height:40,
+
+   fill:C[p].color,opacity:.35,stroke:"#cbd5e1"
+
+  })
+
+ ));
 
  [
 
- ["M240 240 L360 240 L300 300 Z",0],
+  ["M240 240 L360 240 L300 300 Z",0],
 
- ["M360 240 L360 360 L300 300 Z",1],
+  ["M360 240 L360 360 L300 300 Z",1],
 
- ["M360 360 L240 360 L300 300 Z",2],
+  ["M360 360 L240 360 L300 300 Z",2],
 
- ["M240 360 L240 240 L300 300 Z",3]
+  ["M240 360 L240 240 L300 300 Z",3]
 
  ].forEach(([d,p])=>svg("path",{d,fill:C[p].color}));
 
@@ -204,45 +266,55 @@ function yard(p,t){
 
  const a=[
 
- [[1.7,1.7],[4.3,1.7],[1.7,4.3],[4.3,4.3]],
+  [[1.7,1.7],[4.3,1.7],[1.7,4.3],[4.3,4.3]],
 
- [[10.7,1.7],[13.3,1.7],[10.7,4.3],[13.3,4.3]],
+  [[10.7,1.7],[13.3,1.7],[10.7,4.3],[13.3,4.3]],
 
- [[10.7,10.7],[13.3,10.7],[10.7,13.3],[13.3,13.3]],
+  [[10.7,10.7],[13.3,10.7],[10.7,13.3],[13.3,13.3]],
 
- [[1.7,10.7],[4.3,10.7],[1.7,13.3],[4.3,13.3]]
+  [[1.7,10.7],[4.3,10.7],[1.7,13.3],[4.3,13.3]]
 
- ];return [a[p][t][0]*40+20,a[p][t][1]*40+20];
+ ];
+
+ return [a[p][t][0]*40+20,a[p][t][1]*40+20];
 
 }
 
-function pos(p,t){
+function position(p,t){
 
  const v=players[p].tokens[t];
 
  if(v<0)return yard(p,t);
 
- if(v===57)return [300+(t%2)*9,300+Math.floor(t/2)*9];
+ if(v===57){
 
- if(v>=51){
+  const [hx,hy]=[[2,7],[7,2],[12,7],[7,12]][p];
 
- const lane=[
-
- [[1,7],[2,7],[3,7],[4,7],[5,7],[6,7]],
-
- [[7,1],[7,2],[7,3],[7,4],[7,5],[7,6]],
-
- [[13,7],[12,7],[11,7],[10,7],[9,7],[8,7]],
-
- [[7,13],[7,12],[7,11],[7,10],[7,9],[7,8]]
-
- ][p];
-
- return [lane[v-51][0]*40+20,lane[v-51][1]*40+20];
+  return [hx*40+20+(t%2)*5,hy*40+20+Math.floor(t/2)*5];
 
  }
 
- const [x,y]=track[(C[p].start+v)%52];
+ if(v>=51){
+
+  const lanes=[
+
+   [[1,7],[2,7],[3,7],[4,7],[5,7],[6,7]],
+
+   [[7,1],[7,2],[7,3],[7,4],[7,5],[7,6]],
+
+   [[13,7],[12,7],[11,7],[10,7],[9,7],[8,7]],
+
+   [[7,13],[7,12],[7,11],[7,10],[7,9],[7,8]]
+
+  ];
+
+  const [x,y]=lanes[p][v-51];
+
+  return [x*40+20,y*40+20];
+
+ }
+
+ const [x,y]=TRACK[(C[p].start+v)%52];
 
  return [x*40+20,y*40+20];
 
@@ -256,9 +328,45 @@ function legal(p,t){
 
 }
 
-function move(t){
+function legalMoves(p){
 
- const p=turn,d=dice;
+ return players[p].tokens.map((_,i)=>i).filter(i=>legal(p,i));
+
+}
+
+function capture(p,v){
+
+ if(v>=51)return;
+
+ const spot=(C[p].start+v)%52;
+
+ if(SAFE.has(spot))return;
+
+ players.forEach((opponent,op)=>{
+
+  if(op===p)return;
+
+  opponent.tokens.forEach((other,i)=>{
+
+   if(other>=0&&other<51&&
+
+      (C[op].start+other)%52===spot){
+
+    opponent.tokens[i]=-1;
+
+    log(C[p].name+" captured "+C[op].name+" token "+(i+1));
+
+   }
+
+  });
+
+ });
+
+}
+
+function move(p,t){
+
+ const d=dice;
 
  let v=players[p].tokens[t];
 
@@ -266,63 +374,277 @@ function move(t){
 
  players[p].tokens[t]=v;
 
- if(v<51){
+ if(v===57){
 
- const spot=(C[p].start+v)%52;
+  players[p].done++;
 
- if(!safe.has(spot)){
+  log(C[p].name+" finished a token.");
 
- players.forEach((opponent,op)=>{
+ }else{
 
- if(op===p)return;
+  capture(p,v);
 
- opponent.tokens.forEach((other,i)=>{
-
- if(other>=0&&other<51&&(C[op].start+other)%52===spot)
-
- opponent.tokens[i]=-1;
-
- });
-
- });
+  log(C[p].name+" moved token "+(t+1)+" by "+d+".");
 
  }
-
- }
-
- if(v===57)players[p].done++;
 
  if(players[p].done===4){
 
- over=true;$("message").textContent=C[p].name+" wins!";
+  over=true;
 
- render();return;
+  busy=false;
+
+  log(C[p].name+" wins!");
+
+  render();
+
+  $("message").textContent=C[p].name+" wins the game!";
+
+  return;
 
  }
 
- if(d===6)sixes++;else sixes=0;
+ if(d===6)sixes++;
 
- if(sixes>=3){turn=(turn+1)%players.length;sixes=0;}
+ else sixes=0;
 
- else if(d!==6)turn=(turn+1)%players.length;
+ if(sixes>=3){
 
- dice=null;render();
+  log(C[p].name+" rolled three consecutive sixes. Turn forfeited.");
+
+  nextTurn();
+
+ }else if(d!==6){
+
+  nextTurn();
+
+ }
+
+ dice=null;
+
+ busy=false;
+
+ render();
+
+ if(!over&&turn!==0)cpuTurn();
+
+}
+
+function nextTurn(){
+
+ turn=(turn+1)%4;
+
+ sixes=0;
+
+}
+
+function finishRollWithoutMove(p){
+
+ const d=dice;
+
+ log(C[p].name+" has no legal move.");
+
+ if(d===6)sixes++;
+
+ else sixes=0;
+
+ if(sixes>=3){
+
+  log(C[p].name+" loses turn after three sixes.");
+
+  nextTurn();
+
+ }else if(d!==6){
+
+  nextTurn();
+
+ }
+
+ dice=null;
+
+ busy=false;
+
+ render();
+
+ if(!over&&turn!==0)cpuTurn();
+
+}
+
+function cpuTurn(){
+
+ if(over||turn===0||busy)return;
+
+ busy=true;
+
+ $("message").textContent=C[turn].name+" is thinking...";
+
+ render();
+
+ const currentGame=gameNumber;
+
+ setTimeout(()=>{
+
+  if(currentGame!==gameNumber||over)return;
+
+  dice=randomDice();
+
+  const d=dice;
+
+  log(C[turn].name+" rolled "+d+".");
+
+  $("die").textContent=d;
+
+  const moves=legalMoves(turn);
+
+  if(!moves.length){
+
+   finishRollWithoutMove(turn);
+
+   return;
+
+  }
+
+  // Simple legal-move strategy:
+
+  // Prefer finishing, capturing, entering from the yard,
+
+  // and progressing furthest along the board.
+
+  const p=turn;
+
+  let best=[];
+
+  let bestScore=-Infinity;
+
+  moves.forEach(t=>{
+
+   const v=players[p].tokens[t];
+
+   const next=v<0?0:v+d;
+
+   let score=next;
+
+   if(next===57)score+=1000;
+
+   if(v<0)score+=25;
+
+   if(next<51){
+
+    const spot=(C[p].start+next)%52;
+
+    if(!SAFE.has(spot)){
+
+     players.forEach((opponent,op)=>{
+
+      if(op===p)return;
+
+      opponent.tokens.forEach(other=>{
+
+       if(other>=0&&other<51&&
+
+          (C[op].start+other)%52===spot)score+=100;
+
+      });
+
+     });
+
+    }
+
+   }
+
+   if(next>=51)score+=10;
+
+   if(score>bestScore){bestScore=score;best=[t];}
+
+   else if(score===bestScore)best.push(t);
+
+  });
+
+  const chosen=best[randomInt(best.length)];
+
+  setTimeout(()=>{
+
+   if(currentGame!==gameNumber||over)return;
+
+   move(p,chosen);
+
+  },650);
+
+ },650);
+
+}
+
+function humanRoll(){
+
+ if(turn!==0||over||busy||dice!==null)return;
+
+ dice=randomDice();
+
+ log("You rolled "+dice+".");
+
+ const moves=legalMoves(0);
+
+ if(!moves.length){
+
+  finishRollWithoutMove(0);
+
+  return;
+
+ }
+
+ render();
+
+ $("message").textContent="Choose one of your highlighted red tokens.";
 
 }
 
 function render(){
 
- draw();
+ drawBoard();
 
  players.forEach((pl,p)=>pl.tokens.forEach((v,t)=>{
 
- const [x,y]=pos(p,t),can=p===turn&&dice!==null&&legal(p,t);
+  const [x,y]=position(p,t);
 
- const n=svg("circle",{cx:x,cy:y,r:can?16:13,fill:C[p].color,
+  const can=p===0&&turn===0&&dice!==null&&!busy&&legal(p,t);
 
- stroke:"white","stroke-width":2,cursor:can?"pointer":"default"});
+  const token=svg("circle",{
 
- if(can)n.addEventListener("click",()=>move(t));
+   cx:x,cy:y,r:can?16:13,
+
+   fill:C[p].color,
+
+   stroke:can?"#172338":"white",
+
+   "stroke-width":can?4:2,
+
+   cursor:can?"pointer":"default"
+
+  });
+
+  if(can){
+
+   token.addEventListener("click",()=>move(0,t));
+
+   token.setAttribute("tabindex","0");
+
+   token.setAttribute("role","button");
+
+   token.setAttribute("aria-label","Move red token "+(t+1));
+
+   token.addEventListener("keydown",e=>{
+
+    if(e.key==="Enter"||e.key===" "){
+
+     e.preventDefault();
+
+     move(0,t);
+
+    }
+
+   });
+
+  }
 
  }));
 
@@ -330,57 +652,57 @@ function render(){
 
  $("die").textContent=dice??"–";
 
- $("scores").innerHTML=players.map((p,i)=>
+ $("players").innerHTML=players.map((p,i)=>
 
- C[i].name+": "+p.done+"/4 home").join("<br>");
+  '<div class="player '+(i===turn?'active':'')+'">'+
 
- $("roll").disabled=over||dice!==null;
+  '<span style="color:'+C[i].color+'">●</span> '+
 
- if(!over)$("message").textContent=dice===null?
+  C[i].name+" — "+p.done+"/4 home</div>"
 
- "Roll the dice.": "Tap a highlighted token to move.";
+ ).join("");
+
+ $("roll").disabled=turn!==0||over||busy||dice!==null;
+
+ if(!over&&dice===null){
+
+  $("message").textContent=turn===0?
+
+   "Your turn. Roll the dice.":
+
+   C[turn].name+" is playing...";
+
+ }
 
 }
 
 function reset(){
 
- players=C.slice(0,+$("count").value).map(()=>({
+ gameNumber++;
 
- tokens:[-1,-1,-1,-1],done:0
+ players=C.map(()=>({tokens:[-1,-1,-1,-1],done:0}));
 
- }));
-
- turn=0;dice=null;sixes=0;over=false;render();
-
-}
-
-$("roll").onclick=()=>{
-
- if(over||dice!==null)return;
-
- dice=randomDice();
-
- const moves=players[turn].tokens.map((v,i)=>i).filter(i=>legal(turn,i));
-
- if(!moves.length){
-
- if(dice===6)sixes++;else sixes=0;
-
- if(sixes>=3){turn=(turn+1)%players.length;sixes=0;}
-
- else if(dice!==6)turn=(turn+1)%players.length;
+ turn=0;
 
  dice=null;
 
- }
+ sixes=0;
+
+ over=false;
+
+ busy=false;
+
+ history=[];
+
+ log("New game. You play Red.");
 
  render();
 
-};
+}
 
-$("reset").onclick=reset;
+$("roll").addEventListener("click",humanRoll);
 
-$("count").onchange=reset;
+$("reset").addEventListener("click",reset);
 
 reset();
 
