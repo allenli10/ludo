@@ -1,0 +1,391 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width,initial-scale=1">
+
+<title>Ludo — Fair Dice</title>
+
+<style>
+
+*{box-sizing:border-box}
+
+body{margin:0;padding:18px;background:#101827;color:#edf3ff;font:15px system-ui,sans-serif}
+
+main{max-width:850px;margin:auto}
+
+h1{margin:0 0 5px}
+
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:16px}
+
+#board{width:100%;height:auto;background:white;border-radius:12px}
+
+.panel{background:#1b2a41;border-radius:12px;padding:15px}
+
+button,select{padding:11px;border-radius:8px;border:0;margin:4px;cursor:pointer}
+
+#roll{background:#fff;font-weight:bold}
+
+#die{font-size:36px;font-weight:bold}
+
+@media(max-width:600px){.layout{grid-template-columns:1fr}}
+
+</style>
+
+</head>
+
+<body>
+
+<main>
+
+<h1>Ludo</h1>
+
+<p>2–4 players · Fair cryptographic dice</p>
+
+<div class="layout">
+
+<svg id="board" viewBox="0 0 600 600"></svg>
+
+<div class="panel">
+
+<label>Players
+
+<select id="count">
+
+<option value="2">2</option>
+
+<option value="3">3</option>
+
+<option value="4" selected>4</option>
+
+</select>
+
+</label>
+
+<p id="turn"></p>
+
+<div id="die">–</div>
+
+<button id="roll">Roll dice</button>
+
+<button id="reset">New game</button>
+
+<p id="message">Red starts. Roll a 6 to enter.</p>
+
+<div id="scores"></div>
+
+<p style="font-size:12px;color:#aab8ce">
+
+Dice uses crypto.getRandomValues with rejection sampling.
+
+Each face has exactly 1/6 probability.
+
+</p>
+
+</div>
+
+</div>
+
+</main>
+
+<script>
+
+"use strict";
+
+const NS="http://www.w3.org/2000/svg";
+
+const C=[
+
+{name:"Red",color:"#ed5b62",start:0},
+
+{name:"Green",color:"#35b879",start:13},
+
+{name:"Yellow",color:"#e9b936",start:26},
+
+{name:"Blue",color:"#4b91ee",start:39}
+
+];
+
+const track=[
+
+[6,1],[6,2],[6,3],[6,4],[6,5],[5,6],[4,6],[3,6],[2,6],[1,6],[0,6],[0,7],[0,8],[1,8],[2,8],[3,8],[4,8],[5,8],[6,9],[6,10],[6,11],[6,12],[6,13],[6,14],[7,14],[8,14],[8,13],[8,12],[8,11],[8,10],[8,9],[9,8],[10,8],[11,8],[12,8],[13,8],[14,8],[14,7],[14,6],[13,6],[12,6],[11,6],[10,6],[9,6],[8,5],[8,4],[8,3],[8,2],[8,1],[8,0],[7,0],[6,0]
+
+];
+
+const safe=new Set([0,8,13,21,26,34,39,47]);
+
+let players=[],turn=0,dice=null,sixes=0,over=false;
+
+const $=id=>document.getElementById(id);
+
+function randomDice(){
+
+ const a=new Uint32Array(1),limit=Math.floor(4294967296/6)*6;
+
+ do{crypto.getRandomValues(a)}while(a[0]>=limit);
+
+ return a[0]%6+1;
+
+}
+
+function svg(tag,attrs){
+
+ const n=document.createElementNS(NS,tag);
+
+ Object.entries(attrs).forEach(([k,v])=>n.setAttribute(k,v));
+
+ $("board").appendChild(n);return n;
+
+}
+
+function draw(){
+
+ const b=$("board");b.innerHTML="";
+
+ svg("rect",{x:0,y:0,width:600,height:600,fill:"#f8fafc"});
+
+ [[0,0],[360,0],[360,360],[0,360]].forEach(([x,y],i)=>{
+
+ svg("rect",{x,y,width:240,height:240,fill:C[i].color,rx:10});
+
+ svg("rect",{x:x+40,y:y+40,width:160,height:160,fill:"white",rx:10});
+
+ });
+
+ track.forEach(([x,y],i)=>svg("rect",{
+
+ x:x*40,y:y*40,width:40,height:40,
+
+ fill:safe.has(i)?"#dce4ef":"white",
+
+ stroke:"#cbd5e1"
+
+ }));
+
+ const lanes=[
+
+ [[1,7],[2,7],[3,7],[4,7],[5,7],[6,7]],
+
+ [[7,1],[7,2],[7,3],[7,4],[7,5],[7,6]],
+
+ [[13,7],[12,7],[11,7],[10,7],[9,7],[8,7]],
+
+ [[7,13],[7,12],[7,11],[7,10],[7,9],[7,8]]
+
+ ];
+
+ lanes.forEach((lane,p)=>lane.forEach(([x,y])=>
+
+ svg("rect",{x:x*40,y:y*40,width:40,height:40,
+
+ fill:C[p].color,opacity:.35,stroke:"#cbd5e1"})));
+
+ [
+
+ ["M240 240 L360 240 L300 300 Z",0],
+
+ ["M360 240 L360 360 L300 300 Z",1],
+
+ ["M360 360 L240 360 L300 300 Z",2],
+
+ ["M240 360 L240 240 L300 300 Z",3]
+
+ ].forEach(([d,p])=>svg("path",{d,fill:C[p].color}));
+
+}
+
+function yard(p,t){
+
+ const a=[
+
+ [[1.7,1.7],[4.3,1.7],[1.7,4.3],[4.3,4.3]],
+
+ [[10.7,1.7],[13.3,1.7],[10.7,4.3],[13.3,4.3]],
+
+ [[10.7,10.7],[13.3,10.7],[10.7,13.3],[13.3,13.3]],
+
+ [[1.7,10.7],[4.3,10.7],[1.7,13.3],[4.3,13.3]]
+
+ ];return [a[p][t][0]*40+20,a[p][t][1]*40+20];
+
+}
+
+function pos(p,t){
+
+ const v=players[p].tokens[t];
+
+ if(v<0)return yard(p,t);
+
+ if(v===57)return [300+(t%2)*9,300+Math.floor(t/2)*9];
+
+ if(v>=51){
+
+ const lane=[
+
+ [[1,7],[2,7],[3,7],[4,7],[5,7],[6,7]],
+
+ [[7,1],[7,2],[7,3],[7,4],[7,5],[7,6]],
+
+ [[13,7],[12,7],[11,7],[10,7],[9,7],[8,7]],
+
+ [[7,13],[7,12],[7,11],[7,10],[7,9],[7,8]]
+
+ ][p];
+
+ return [lane[v-51][0]*40+20,lane[v-51][1]*40+20];
+
+ }
+
+ const [x,y]=track[(C[p].start+v)%52];
+
+ return [x*40+20,y*40+20];
+
+}
+
+function legal(p,t){
+
+ const v=players[p].tokens[t];
+
+ return v!==57&&(v<0?dice===6:v+dice<=57);
+
+}
+
+function move(t){
+
+ const p=turn,d=dice;
+
+ let v=players[p].tokens[t];
+
+ v=v<0?0:v+d;
+
+ players[p].tokens[t]=v;
+
+ if(v<51){
+
+ const spot=(C[p].start+v)%52;
+
+ if(!safe.has(spot)){
+
+ players.forEach((opponent,op)=>{
+
+ if(op===p)return;
+
+ opponent.tokens.forEach((other,i)=>{
+
+ if(other>=0&&other<51&&(C[op].start+other)%52===spot)
+
+ opponent.tokens[i]=-1;
+
+ });
+
+ });
+
+ }
+
+ }
+
+ if(v===57)players[p].done++;
+
+ if(players[p].done===4){
+
+ over=true;$("message").textContent=C[p].name+" wins!";
+
+ render();return;
+
+ }
+
+ if(d===6)sixes++;else sixes=0;
+
+ if(sixes>=3){turn=(turn+1)%players.length;sixes=0;}
+
+ else if(d!==6)turn=(turn+1)%players.length;
+
+ dice=null;render();
+
+}
+
+function render(){
+
+ draw();
+
+ players.forEach((pl,p)=>pl.tokens.forEach((v,t)=>{
+
+ const [x,y]=pos(p,t),can=p===turn&&dice!==null&&legal(p,t);
+
+ const n=svg("circle",{cx:x,cy:y,r:can?16:13,fill:C[p].color,
+
+ stroke:"white","stroke-width":2,cursor:can?"pointer":"default"});
+
+ if(can)n.addEventListener("click",()=>move(t));
+
+ }));
+
+ $("turn").textContent="Current turn: "+C[turn].name;
+
+ $("die").textContent=dice??"–";
+
+ $("scores").innerHTML=players.map((p,i)=>
+
+ C[i].name+": "+p.done+"/4 home").join("<br>");
+
+ $("roll").disabled=over||dice!==null;
+
+ if(!over)$("message").textContent=dice===null?
+
+ "Roll the dice.": "Tap a highlighted token to move.";
+
+}
+
+function reset(){
+
+ players=C.slice(0,+$("count").value).map(()=>({
+
+ tokens:[-1,-1,-1,-1],done:0
+
+ }));
+
+ turn=0;dice=null;sixes=0;over=false;render();
+
+}
+
+$("roll").onclick=()=>{
+
+ if(over||dice!==null)return;
+
+ dice=randomDice();
+
+ const moves=players[turn].tokens.map((v,i)=>i).filter(i=>legal(turn,i));
+
+ if(!moves.length){
+
+ if(dice===6)sixes++;else sixes=0;
+
+ if(sixes>=3){turn=(turn+1)%players.length;sixes=0;}
+
+ else if(dice!==6)turn=(turn+1)%players.length;
+
+ dice=null;
+
+ }
+
+ render();
+
+};
+
+$("reset").onclick=reset;
+
+$("count").onchange=reset;
+
+reset();
+
+</script>
+
+</body>
+
+</html>
