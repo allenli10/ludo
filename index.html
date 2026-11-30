@@ -16,13 +16,11 @@
 
 *{box-sizing:border-box}
 
-body{margin:0;padding:18px;background:#101827;color:#edf3ff;font:15px system-ui,sans-serif}
+body{margin:0;padding:16px;background:#101827;color:#edf3ff;font:15px system-ui,sans-serif}
 
 main{max-width:900px;margin:auto}
 
 h1{margin:0 0 5px}
-
-.sub{color:#aab8ce}
 
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:15px}
 
@@ -56,7 +54,7 @@ button{padding:12px 18px;border-radius:9px;border:0;cursor:pointer;font-weight:b
 
 <h1>Ludo</h1>
 
-<p class="sub">1 human vs 3 CPU opponents</p>
+<p>1 human vs 3 CPU opponents</p>
 
 <div class="layout">
 
@@ -82,7 +80,7 @@ button{padding:12px 18px;border-radius:9px;border:0;cursor:pointer;font-weight:b
 
 <p style="font-size:12px;color:#aab8ce">
 
-Fair dice: cryptographic random number generation with rejection sampling. No player-specific adjustments.
+Fair dice: cryptographic random generation with rejection sampling.
 
 </p>
 
@@ -100,15 +98,17 @@ Fair dice: cryptographic random number generation with rejection sampling. No pl
 
 const NS="http://www.w3.org/2000/svg";
 
+// Starting positions now match the corresponding home lanes.
+
 const C=[
 
- {name:"You (Red)",color:"#ed5b62",start:0},
+ {name:"You (Red)",color:"#ed5b62",start:13},
 
- {name:"CPU Green",color:"#35b879",start:13},
+ {name:"CPU Green",color:"#35b879",start:0},
 
- {name:"CPU Yellow",color:"#e9b936",start:26},
+ {name:"CPU Yellow",color:"#e9b936",start:39},
 
- {name:"CPU Blue",color:"#4b91ee",start:39}
+ {name:"CPU Blue",color:"#4b91ee",start:26}
 
 ];
 
@@ -135,6 +135,32 @@ const TRACK=[
 ];
 
 const SAFE=new Set([0,8,13,21,26,34,39,47]);
+
+const LANES=[
+
+ [[1,7],[2,7],[3,7],[4,7],[5,7],[6,7]],
+
+ [[7,1],[7,2],[7,3],[7,4],[7,5],[7,6]],
+
+ [[13,7],[12,7],[11,7],[10,7],[9,7],[8,7]],
+
+ [[7,13],[7,12],[7,11],[7,10],[7,9],[7,8]]
+
+];
+
+// Four distinct finishing positions in the coloured centre triangles.
+
+const FINISH=[
+
+ [[273,273],[287,273],[273,287],[287,287]],
+
+ [[313,273],[327,273],[313,287],[327,287]],
+
+ [[313,313],[327,313],[313,327],[327,327]],
+
+ [[273,313],[287,313],[273,327],[287,327]]
+
+];
 
 let players=[];
 
@@ -196,11 +222,11 @@ function svg(tag,attrs){
 
 function drawBoard(){
 
- const b=$("board");
-
- b.innerHTML="";
+ $("board").innerHTML="";
 
  svg("rect",{x:0,y:0,width:600,height:600,fill:"#f8fafc"});
+
+ // Four coloured yards.
 
  [[0,0],[360,0],[360,360],[0,360]].forEach(([x,y],i)=>{
 
@@ -209,6 +235,8 @@ function drawBoard(){
   svg("rect",{x:x+40,y:y+40,width:160,height:160,fill:"white",rx:10});
 
  });
+
+ // Outer track.
 
  TRACK.forEach(([x,y],i)=>{
 
@@ -224,29 +252,47 @@ function drawBoard(){
 
  });
 
- const lanes=[
+ // Correctly coloured starting squares.
 
-  [[1,7],[2,7],[3,7],[4,7],[5,7],[6,7]],
+ C.forEach((player,p)=>{
 
-  [[7,1],[7,2],[7,3],[7,4],[7,5],[7,6]],
-
-  [[13,7],[12,7],[11,7],[10,7],[9,7],[8,7]],
-
-  [[7,13],[7,12],[7,11],[7,10],[7,9],[7,8]]
-
- ];
-
- lanes.forEach((lane,p)=>lane.forEach(([x,y])=>
+  const [x,y]=TRACK[player.start];
 
   svg("rect",{
 
-   x:x*40,y:y*40,width:40,height:40,
+   x:x*40+2,y:y*40+2,width:36,height:36,
 
-   fill:C[p].color,opacity:.35,stroke:"#cbd5e1"
+   fill:player.color,
 
-  })
+   stroke:"#172338","stroke-width":1
 
- ));
+  });
+
+ });
+
+ // Home lanes.
+
+ LANES.forEach((lane,p)=>{
+
+  lane.forEach(([x,y],i)=>{
+
+   svg("rect",{
+
+    x:x*40,y:y*40,width:40,height:40,
+
+    fill:C[p].color,
+
+    opacity:i===5?0.85:0.35,
+
+    stroke:"#cbd5e1"
+
+   });
+
+  });
+
+ });
+
+ // Centre triangles.
 
  [
 
@@ -259,6 +305,16 @@ function drawBoard(){
   ["M240 360 L240 240 L300 300 Z",3]
 
  ].forEach(([d,p])=>svg("path",{d,fill:C[p].color}));
+
+ // Central finish marker.
+
+ svg("circle",{
+
+  cx:300,cy:300,r:5,fill:"white",
+
+  stroke:"#172338","stroke-width":1
+
+ });
 
 }
 
@@ -286,33 +342,19 @@ function position(p,t){
 
  if(v<0)return yard(p,t);
 
- if(v===57){
+ if(v===57)return FINISH[p][t];
 
-  const [hx,hy]=[[2,7],[7,2],[12,7],[7,12]][p];
-
-  return [hx*40+20+(t%2)*5,hy*40+20+Math.floor(t/2)*5];
-
- }
+ // Six home-lane spaces: progress 51 through 56.
 
  if(v>=51){
 
-  const lanes=[
-
-   [[1,7],[2,7],[3,7],[4,7],[5,7],[6,7]],
-
-   [[7,1],[7,2],[7,3],[7,4],[7,5],[7,6]],
-
-   [[13,7],[12,7],[11,7],[10,7],[9,7],[8,7]],
-
-   [[7,13],[7,12],[7,11],[7,10],[7,9],[7,8]]
-
-  ];
-
-  const [x,y]=lanes[p][v-51];
+  const [x,y]=LANES[p][v-51];
 
   return [x*40+20,y*40+20];
 
  }
+
+ // Progress 0 through 50 follows the outer track.
 
  const [x,y]=TRACK[(C[p].start+v)%52];
 
@@ -324,7 +366,13 @@ function legal(p,t){
 
  const v=players[p].tokens[t];
 
- return v!==57&&(v<0?dice===6:v+dice<=57);
+ if(v===57)return false;
+
+ if(v<0)return dice===6;
+
+ // Exact count is required to finish at 57.
+
+ return v+dice<=57;
 
 }
 
@@ -398,7 +446,7 @@ function move(p,t){
 
   render();
 
-  $("message").textContent=C[p].name+" wins the game!";
+  $("message").textContent=C[p].name+" wins!";
 
   return;
 
@@ -410,7 +458,7 @@ function move(p,t){
 
  if(sixes>=3){
 
-  log(C[p].name+" rolled three consecutive sixes. Turn forfeited.");
+  log(C[p].name+" rolled three consecutive sixes.");
 
   nextTurn();
 
@@ -504,12 +552,6 @@ function cpuTurn(){
 
   }
 
-  // Simple legal-move strategy:
-
-  // Prefer finishing, capturing, entering from the yard,
-
-  // and progressing furthest along the board.
-
   const p=turn;
 
   let best=[];
@@ -542,7 +584,11 @@ function cpuTurn(){
 
        if(other>=0&&other<51&&
 
-          (C[op].start+other)%52===spot)score+=100;
+          (C[op].start+other)%52===spot){
+
+        score+=100;
+
+       }
 
       });
 
@@ -554,9 +600,17 @@ function cpuTurn(){
 
    if(next>=51)score+=10;
 
-   if(score>bestScore){bestScore=score;best=[t];}
+   if(score>bestScore){
 
-   else if(score===bestScore)best.push(t);
+    bestScore=score;
+
+    best=[t];
+
+   }else if(score===bestScore){
+
+    best.push(t);
+
+   }
 
   });
 
@@ -594,7 +648,7 @@ function humanRoll(){
 
  render();
 
- $("message").textContent="Choose one of your highlighted red tokens.";
+ $("message").textContent="Choose a highlighted red token.";
 
 }
 
